@@ -10,6 +10,12 @@ const COLORS = [
   '#009E73', // Green
   '#CC79A7', // Pink
   '#56B4E9', // Light Blue
+  '#E69F00', // Light Orange
+  '#999999', // Grey
+  '#000000', // Black
+  '#762A83', // Purple
+  '#1B7837', // Dark Green
+  '#B2182B', // Dark Red
 ];
 
 // --- Helper Components ---
@@ -190,7 +196,7 @@ const Cylinder = ({ r, h, fold }: any) => {
   );
 };
 
-const ConeNet = ({ r, h, fold, color }: any) => {
+const ConeNet = ({ r, h, fold }: any) => {
   const geomRef = useRef<THREE.BufferGeometry>(null);
   const S = Math.sqrt(r ** 2 + h ** 2);
   const theta = 2 * Math.PI * r / S;
@@ -206,6 +212,11 @@ const ConeNet = ({ r, h, fold, color }: any) => {
     const Phi = (1 - fold) * theta + fold * 2 * Math.PI;
     const R = (S * theta) / Phi;
     const H = Math.sqrt(Math.max(0, S * S - R * R));
+    
+    // Hinge rotation to keep it attached to the base and stand up
+    const gamma = (1 - fold) * Math.PI;
+    const cosG = Math.cos(gamma);
+    const sinG = Math.sin(gamma);
 
     for (let i = 0; i <= segmentsD; i++) {
       const d = (i / segmentsD) * S;
@@ -213,14 +224,19 @@ const ConeNet = ({ r, h, fold, color }: any) => {
         const u = (j / segmentsU) - 0.5;
         const alpha = u * Phi;
 
-        const radiusAtD = d * (R / S);
-        const y = H - d * (H / S);
-        const x = radiusAtD * Math.sin(alpha);
-        const z = radiusAtD * Math.cos(alpha);
+        // Unrotated partial cone (attachment at 0,0,0)
+        const x_0 = d * (R / S) * Math.sin(alpha);
+        const y_0 = H - d * (H / S);
+        const z_0 = d * (R / S) * Math.cos(alpha) - R;
 
-        positions[idx++] = x;
-        positions[idx++] = y;
-        positions[idx++] = z + (r - R);
+        // Rotate around X axis by gamma
+        const y_rot = y_0 * cosG - z_0 * sinG;
+        const z_rot = y_0 * sinG + z_0 * cosG;
+
+        // Translate attachment to (0, 0, r)
+        positions[idx++] = x_0;
+        positions[idx++] = y_rot;
+        positions[idx++] = z_rot + r;
       }
     }
     geomRef.current.attributes.position.needsUpdate = true;
@@ -263,15 +279,17 @@ const ConeNet = ({ r, h, fold, color }: any) => {
             itemSize={1}
           />
         </bufferGeometry>
-        <meshStandardMaterial color={color} side={THREE.DoubleSide} />
+        <meshStandardMaterial color={COLORS[0]} side={THREE.DoubleSide} />
       </mesh>
       {/* Base Circle */}
-      <CircleFace r={r} color={COLORS[1]} />
+      <Hinge position={[0, 0, 0]} foldRotation={[0, 0, 0]}>
+        <CircleFace r={r} color={COLORS[1]} />
+      </Hinge>
     </group>
   );
 };
 
-const SphereNet = ({ r, fold, color }: any) => {
+const SphereNet = ({ r, fold }: any) => {
   const geomRef = useRef<THREE.BufferGeometry>(null);
   const N = 12; // number of gores
   const W = 2 * Math.PI * r / N;
@@ -287,28 +305,37 @@ const SphereNet = ({ r, fold, color }: any) => {
     for (let i = 0; i < N; i++) {
       for (let j = 0; j <= segmentsT; j++) {
         const t = (j / segmentsT) * 2 - 1; // -1 to 1
-        const v = t * Math.PI * r / 2;
+        const Y = t * Math.PI * r / 2;
         const theta = t * Math.PI / 2;
         
         for (let k = 0; k <= segmentsS; k++) {
           const s = (k / segmentsS) * 2 - 1; // -1 to 1
-          const u = s * (W / 2) * Math.cos(theta);
           
-          // Flat
-          const xOffset = (i - (N - 1) / 2) * W;
-          const x_flat = xOffset + u;
-          const z_flat = v;
-          const y_flat = 0;
+          // Interpolate u to stretch the gores so they close perfectly
+          const u_flat = s * (W / 2) * Math.cos(theta);
+          const u_solid = s * (W / 2);
+          const u = u_flat * (1 - fold) + u_solid * fold;
+          
+          const X = (i - (N - 1) / 2) * W + u;
+          
+          const R_bend = fold === 0 ? 1000000 : r / fold;
+          const lon_angle = X / R_bend;
+          const lat_angle = Y / R_bend;
 
-          // Sphere
-          const phi = i * dTheta + s * (dTheta / 2);
-          const x_sphere = r * Math.cos(theta) * Math.sin(phi);
-          const y_sphere = r + r * Math.sin(theta);
-          const z_sphere = r * Math.cos(theta) * Math.cos(phi);
+          const x_eq = R_bend * Math.sin(lon_angle);
+          const z_eq = R_bend * Math.cos(lon_angle) - R_bend;
 
-          positions[idx++] = x_flat + (x_sphere - x_flat) * fold;
-          positions[idx++] = y_flat + (y_sphere - y_flat) * fold;
-          positions[idx++] = z_flat + (z_sphere - z_flat) * fold;
+          const y_local = R_bend * Math.sin(lat_angle);
+          const n_local = R_bend * Math.cos(lat_angle) - R_bend;
+
+          const x = x_eq + n_local * Math.sin(lon_angle);
+          const y = y_local;
+          const z = z_eq + n_local * Math.cos(lon_angle);
+
+          // Map to final coordinates so it lies flat on XZ
+          positions[idx++] = x;
+          positions[idx++] = z + r * fold;
+          positions[idx++] = -y;
         }
       }
     }
@@ -355,8 +382,133 @@ const SphereNet = ({ r, fold, color }: any) => {
           itemSize={1}
         />
       </bufferGeometry>
-      <meshStandardMaterial color={color} side={THREE.DoubleSide} />
+      <meshStandardMaterial color={COLORS[3]} side={THREE.DoubleSide} />
     </mesh>
+  );
+};
+
+// --- Custom Net Builder ---
+
+export const buildTree = (cells: {x: number, y: number}[]) => {
+  if (cells.length === 0) return { tree: null, connectedCount: 0 };
+  const root = cells[0];
+  const visited = new Set([`${root.x},${root.y}`]);
+  const queue = [{ cell: root, node: { cell: root, children: [] as any[], dir: '', index: 0 } }];
+  const tree = queue[0].node;
+
+  while (queue.length > 0) {
+    const { cell, node } = queue.shift()!;
+    const neighbors = [
+      { dir: 'N', x: cell.x, y: cell.y - 1 },
+      { dir: 'S', x: cell.x, y: cell.y + 1 },
+      { dir: 'E', x: cell.x + 1, y: cell.y },
+      { dir: 'W', x: cell.x - 1, y: cell.y }
+    ];
+
+    for (const n of neighbors) {
+      const key = `${n.x},${n.y}`;
+      const cellIndex = cells.findIndex(c => c.x === n.x && c.y === n.y);
+      if (!visited.has(key) && cellIndex !== -1) {
+        visited.add(key);
+        const childNode = { cell: {x: n.x, y: n.y}, dir: n.dir, children: [], index: cellIndex };
+        node.children.push(childNode);
+        queue.push({ cell: {x: n.x, y: n.y}, node: childNode });
+      }
+    }
+  }
+
+  return { tree, connectedCount: visited.size };
+};
+
+const CustomNetNode = ({ node, fold, s = 2 }: any) => {
+  return (
+    <group>
+      <Face l={s} w={s} color={COLORS[node.index % COLORS.length]} />
+      {node.children.map((child: any) => {
+        let hingePos, foldRot, childPos;
+        if (child.dir === 'N') {
+          hingePos = [0, 0, -s/2]; foldRot = [fold * Math.PI/2, 0, 0]; childPos = [0, 0, -s/2];
+        } else if (child.dir === 'S') {
+          hingePos = [0, 0, s/2]; foldRot = [-fold * Math.PI/2, 0, 0]; childPos = [0, 0, s/2];
+        } else if (child.dir === 'E') {
+          hingePos = [s/2, 0, 0]; foldRot = [0, 0, fold * Math.PI/2]; childPos = [s/2, 0, 0];
+        } else if (child.dir === 'W') {
+          hingePos = [-s/2, 0, 0]; foldRot = [0, 0, -fold * Math.PI/2]; childPos = [-s/2, 0, 0];
+        }
+
+        return (
+          <Hinge key={child.dir + child.cell.x + child.cell.y} position={hingePos} foldRotation={foldRot}>
+            <group position={childPos}>
+              <CustomNetNode node={child} fold={fold} s={s} />
+            </group>
+          </Hinge>
+        );
+      })}
+    </group>
+  );
+};
+
+export const CustomCubeNet = ({ cells, fold, s = 2 }: any) => {
+  const { tree, connectedCount } = useMemo(() => buildTree(cells), [cells]);
+
+  if (cells.length === 0) return null;
+
+  if (connectedCount !== cells.length) {
+    // Render flat if disconnected
+    return (
+      <group>
+        {cells.map((c: any, i: number) => (
+          <Face key={i} l={s} w={s} position={[(c.x - 2.5) * s, 0, (c.y - 2.5) * s]} color={COLORS[i % COLORS.length]} />
+        ))}
+      </group>
+    );
+  }
+
+  // Center the tree based on the root cell
+  const rootOffset = [(tree.cell.x - 2.5) * s, 0, (tree.cell.y - 2.5) * s];
+
+  return (
+    <group position={rootOffset as any}>
+      <CustomNetNode node={tree} fold={fold} s={s} />
+    </group>
+  );
+};
+
+export const CustomPyramidNet = ({ faces, fold, s = 2, h = 2 }: any) => {
+  const L = Math.sqrt((s / 2) ** 2 + h ** 2);
+  const theta = Math.acos((s / 2) / L);
+  const angle = Math.PI - theta;
+
+  return (
+    <group>
+      {/* Base is always there */}
+      <Face l={s} w={s} color={COLORS[0]} />
+      
+      {/* Front Triangle */}
+      {faces.includes('front') && (
+        <Hinge position={[0, 0, s / 2]} foldRotation={[-fold * angle, 0, 0]}>
+          <PolyFace points={[[-s / 2, 0], [s / 2, 0], [0, -L]]} color={COLORS[1]} />
+        </Hinge>
+      )}
+      {/* Back Triangle */}
+      {faces.includes('back') && (
+        <Hinge position={[0, 0, -s / 2]} foldRotation={[fold * angle, 0, 0]}>
+          <PolyFace points={[[-s / 2, 0], [s / 2, 0], [0, L]]} color={COLORS[2]} />
+        </Hinge>
+      )}
+      {/* Right Triangle */}
+      {faces.includes('right') && (
+        <Hinge position={[s / 2, 0, 0]} foldRotation={[0, 0, fold * angle]}>
+          <PolyFace points={[[0, -s / 2], [0, s / 2], [L, 0]]} color={COLORS[3]} />
+        </Hinge>
+      )}
+      {/* Left Triangle */}
+      {faces.includes('left') && (
+        <Hinge position={[-s / 2, 0, 0]} foldRotation={[0, 0, -fold * angle]}>
+          <PolyFace points={[[0, -s / 2], [0, s / 2], [-L, 0]]} color={COLORS[4]} />
+        </Hinge>
+      )}
+    </group>
   );
 };
 
@@ -384,10 +536,10 @@ export default function ShapeNet({ shape, fold, dimensions }: any) {
         <Cylinder r={dimensions.r} h={dimensions.h} fold={fold} />
       )}
       {shape === 'cone' && (
-        <ConeNet r={dimensions.r} h={dimensions.h} fold={fold} color={COLORS[0]} />
+        <ConeNet r={dimensions.r} h={dimensions.h} fold={fold} />
       )}
       {shape === 'sphere' && (
-        <SphereNet r={dimensions.r} fold={fold} color={COLORS[3]} />
+        <SphereNet r={dimensions.r} fold={fold} />
       )}
     </group>
   );

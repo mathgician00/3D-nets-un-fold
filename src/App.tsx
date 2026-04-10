@@ -1,10 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Environment, ContactShadows } from '@react-three/drei';
 import { Settings, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
-import ShapeNet from './components/ShapeNet';
+import ShapeNet, { CustomCubeNet, CustomPyramidNet, buildTree } from './components/ShapeNet';
 
 export default function App() {
+  const [mode, setMode] = useState<'explore' | 'build'>('explore');
+  const [builderShape, setBuilderShape] = useState<'cube' | 'pyramid'>('cube');
+  const [customCells, setCustomCells] = useState<{x: number, y: number}[]>([
+    {x: 2, y: 1}, {x: 2, y: 2}, {x: 2, y: 3}, {x: 2, y: 4}, {x: 1, y: 2}, {x: 3, y: 2}
+  ]);
+  const [pyramidFaces, setPyramidFaces] = useState<string[]>(['front', 'back', 'right', 'left']);
   const [shape, setShape] = useState('cube');
   const [fold, setFold] = useState(0);
   const [dimensions, setDimensions] = useState({
@@ -13,6 +19,17 @@ export default function App() {
     h: 2,
     r: 1,
   });
+
+  const { connectedCount } = useMemo(() => buildTree(customCells), [customCells]);
+
+  const toggleCell = (x: number, y: number) => {
+    const exists = customCells.find(c => c.x === x && c.y === y);
+    if (exists) {
+      setCustomCells(customCells.filter(c => !(c.x === x && c.y === y)));
+    } else if (customCells.length < 6) {
+      setCustomCells([...customCells, {x, y}]);
+    }
+  };
 
   const handleDimensionChange = (key: string, value: number) => {
     setDimensions(prev => ({ ...prev, [key]: value }));
@@ -31,8 +48,26 @@ export default function App() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-8">
-          {/* Shape Selection */}
-          <section>
+          {/* Mode Toggle */}
+          <div className="flex p-1 bg-slate-100 rounded-lg">
+            <button
+              onClick={() => setMode('explore')}
+              className={`flex-1 py-1.5 text-sm font-medium rounded-md transition-colors ${mode === 'explore' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+              Explore Shapes
+            </button>
+            <button
+              onClick={() => setMode('build')}
+              className={`flex-1 py-1.5 text-sm font-medium rounded-md transition-colors ${mode === 'build' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+            >
+              Build a Net
+            </button>
+          </div>
+
+          {mode === 'explore' ? (
+            <>
+              {/* Shape Selection */}
+              <section>
             <h2 className="text-lg font-semibold mb-3 text-slate-700">Select Shape</h2>
             <div className="grid grid-cols-2 gap-2">
               {['cube', 'rectangular-prism', 'triangular-prism', 'square-pyramid', 'cylinder', 'cone', 'sphere'].map((s) => (
@@ -137,6 +172,110 @@ export default function App() {
               )}
             </div>
           </section>
+          </>
+          ) : (
+            <section className="space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold mb-3 text-slate-700">Select Builder</h2>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setBuilderShape('cube')}
+                    className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${builderShape === 'cube' ? 'bg-blue-600 text-white shadow-md' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                  >
+                    Cube
+                  </button>
+                  <button
+                    onClick={() => setBuilderShape('pyramid')}
+                    className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${builderShape === 'pyramid' ? 'bg-blue-600 text-white shadow-md' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                  >
+                    Pyramid
+                  </button>
+                </div>
+              </div>
+
+              {builderShape === 'cube' ? (
+                <div>
+                  <h2 className="text-lg font-semibold mb-3 text-slate-700">Cube Net Builder</h2>
+                  <p className="text-sm text-slate-600 mb-4">
+                    Click the grid to add 6 squares. Can you find all 11 valid cube nets?
+                  </p>
+
+                  <div className="grid grid-cols-6 gap-1 mb-4 bg-slate-50 p-2 rounded-xl border border-slate-200">
+                    {Array.from({ length: 36 }).map((_, i) => {
+                      const x = i % 6;
+                      const y = Math.floor(i / 6);
+                      const isActive = customCells.some(c => c.x === x && c.y === y);
+                      return (
+                        <button
+                          key={i}
+                          onClick={() => toggleCell(x, y)}
+                          className={`aspect-square rounded-md border-2 transition-all ${
+                            isActive
+                              ? 'bg-blue-500 border-blue-600 shadow-inner scale-95'
+                              : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between text-sm font-medium">
+                    <span className={`${customCells.length === 6 ? 'text-green-600' : 'text-slate-500'}`}>
+                      {customCells.length} / 6 Faces
+                    </span>
+                    <button
+                      onClick={() => setCustomCells([])}
+                      className="text-red-500 hover:text-red-600 text-xs px-2 py-1 rounded bg-red-50 hover:bg-red-100 transition-colors"
+                    >
+                      Clear Grid
+                    </button>
+                  </div>
+
+                  {customCells.length > 0 && connectedCount !== customCells.length && (
+                    <div className="mt-3 p-2 bg-amber-50 text-amber-700 text-xs rounded border border-amber-200">
+                      All faces must be connected to fold!
+                    </div>
+                  )}
+                  {customCells.length === 6 && connectedCount === 6 && (
+                    <div className="mt-3 p-2 bg-green-50 text-green-700 text-xs rounded border border-green-200">
+                      Ready to fold! Use the slider below.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <h2 className="text-lg font-semibold mb-3 text-slate-700">Pyramid Net Builder</h2>
+                  <p className="text-sm text-slate-600 mb-4">
+                    Toggle the triangular faces to build your pyramid net.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {['front', 'back', 'right', 'left'].map(f => (
+                      <button
+                        key={f}
+                        onClick={() => {
+                          if (pyramidFaces.includes(f)) {
+                            setPyramidFaces(pyramidFaces.filter(x => x !== f));
+                          } else {
+                            setPyramidFaces([...pyramidFaces, f]);
+                          }
+                        }}
+                        className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                          pyramidFaces.includes(f)
+                            ? 'bg-blue-500 text-white shadow-md'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {f.charAt(0).toUpperCase() + f.slice(1)} Face
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-4 p-3 bg-blue-50 rounded-lg border border-blue-100 text-xs text-blue-700">
+                    A square pyramid needs 4 triangles to be complete!
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
         </div>
       </div>
 
@@ -148,7 +287,15 @@ export default function App() {
           <directionalLight position={[10, 10, 5]} intensity={1} castShadow />
           <directionalLight position={[-10, -10, -5]} intensity={0.3} />
           
-          <ShapeNet shape={shape} fold={fold} dimensions={dimensions} />
+          {mode === 'explore' ? (
+            <ShapeNet shape={shape} fold={fold} dimensions={dimensions} />
+          ) : (
+            builderShape === 'cube' ? (
+              <CustomCubeNet cells={customCells} fold={fold} s={2} />
+            ) : (
+              <CustomPyramidNet faces={pyramidFaces} fold={fold} s={2} h={2} />
+            )
+          )}
           
           <ContactShadows position={[0, -0.05, 0]} opacity={0.4} scale={20} blur={2} far={10} />
           <OrbitControls makeDefault minDistance={2} maxDistance={20} />
@@ -156,9 +303,9 @@ export default function App() {
         </Canvas>
         
         {/* Fold Slider Overlay */}
-        <div className="absolute bottom-20 left-1/2 -translate-x-1/2 w-80 sm:w-96 bg-white/90 backdrop-blur-md p-5 rounded-2xl shadow-xl border border-slate-200 pointer-events-auto">
-          <h2 className="text-sm font-bold mb-4 text-slate-700 text-center uppercase tracking-wider">Fold Net</h2>
-          <div className="space-y-3">
+        <div className="absolute bottom-20 left-1/2 -translate-x-1/2 w-64 bg-white/90 backdrop-blur-md p-4 rounded-2xl shadow-xl border border-slate-200 pointer-events-auto">
+          <h2 className="text-xs font-bold mb-3 text-slate-700 text-center uppercase tracking-wider">Fold Net</h2>
+          <div className="space-y-2">
             <input
               type="range"
               min="0" max="1" step="0.01"
@@ -166,7 +313,7 @@ export default function App() {
               onChange={(e) => setFold(parseFloat(e.target.value))}
               className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
             />
-            <div className="flex justify-between text-xs font-semibold text-slate-500">
+            <div className="flex justify-between text-[10px] font-semibold text-slate-500">
               <span>Flat (2D)</span>
               <span>Solid (3D)</span>
             </div>
